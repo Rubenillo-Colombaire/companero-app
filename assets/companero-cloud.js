@@ -271,7 +271,9 @@ function pendingChanges(owner) {
     }).filter(Boolean);
 }
 
-function listChanges(before, after, key) {
+const cloudLists = { collections: 'id', alerts: 'id', closures: 'date', expenses: 'id', clientOverrides: 'id' };
+
+function listChanges(before = [], after = [], key) {
   const prior = new Map(before.map(value => [value[key], value]));
   const next = new Map(after.map(value => [value[key], value]));
   const upsert = after.filter(value => JSON.stringify(value) !== JSON.stringify(prior.get(value[key])));
@@ -279,7 +281,7 @@ function listChanges(before, after, key) {
   return upsert.length || remove.length ? { upsert, remove } : null;
 }
 
-function applyListChanges(list, changes, key) {
+function applyListChanges(list = [], changes, key) {
   if (!changes) return list;
   const values = new Map(list.map(value => [value[key], value]));
   for (const id of changes.remove) values.delete(id);
@@ -289,7 +291,7 @@ function applyListChanges(list, changes, key) {
 
 function changeSet(before, after) {
   const result = {};
-  for (const [name, key] of Object.entries({ collections: 'id', alerts: 'id', closures: 'date', expenses: 'id' })) {
+  for (const [name, key] of Object.entries(cloudLists)) {
     const changes = listChanges(before[name], after[name], key);
     if (changes) result[name] = changes;
   }
@@ -336,20 +338,22 @@ async function cloudRows(owner, table, ordering) {
 }
 
 async function readCloudConfiguration(owner) {
-  const rows = await cloudRequest(owner, 'configuracion?' + scopedQuery(owner) + '&select=datos&limit=1');
-  return rows[0]?.datos || {};
+  const rows = await cloudRequest(owner, 'configuracion?' + scopedQuery(owner) + '&select=datos,actualizado_en&limit=1');
+  return rows[0];
 }
 
 async function readCloud(owner) {
-  const [collections, alerts, closures, configuration] = await Promise.all([
+  const [collections, alerts, closures, configurationRow] = await Promise.all([
     cloudRows(owner, 'recogidas', 'id.asc'), cloudRows(owner, 'avisos', 'id.asc'),
     cloudRows(owner, 'cierres', 'fecha.asc'), readCloudConfiguration(owner),
   ]);
+  const configuration = configurationRow?.datos || {};
   const server = {
     collections: collections.map(collectionFromRow), alerts: alerts.map(alertFromRow),
     closures: closures.map(x => ({ ...(x.datos || {}), date: x.fecha })),
     settings: { ...emptyDatabase().settings, ...configuration.settings },
     expenses: configuration.expenses || [],
+    clientOverrides: configuration.clientOverrides || [],
   };
   try { localStorage.setItem(cacheKey(owner), JSON.stringify(server)); } catch {}
   overlayOutbox(owner, server);
@@ -358,7 +362,7 @@ async function readCloud(owner) {
 
 function overlayOutbox(owner, data) {
   for (const { changes } of pendingChanges(owner)) {
-    for (const [name, key] of Object.entries({ collections: 'id', alerts: 'id', closures: 'date', expenses: 'id' })) {
+    for (const [name, key] of Object.entries(cloudLists)) {
       data[name] = applyListChanges(data[name], changes[name], key);
     }
     Object.assign(data.settings, changes.settings);
@@ -370,6 +374,34 @@ function cloudUpsert(owner, table, row, conflict) {
   return cloudRequest(owner, table + '?on_conflict=' + encodeURIComponent(conflict), {
     method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(row),
   });
+}
+
+async function updateCloudConfiguration(owner, changes) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const row = await readCloudConfiguration(owner);
+    const configuration = row?.datos || {};
+    const datos = {
+      ...configuration,
+      settings: { ...emptyDatabase().settings, ...configuration.settings, ...changes.settings },
+      expenses: applyListChanges(configuration.expenses || [], changes.expenses, 'id'),
+      clientOverrides: applyListChanges(configuration.clientOverrides || [], changes.clientOverrides, 'id'),
+    };
+    const version = row?.actualizado_en;
+    const nextVersion = new Date(Math.max(Date.now(), (Date.parse(version) || 0) + 1)).toISOString();
+    // Releer y aplicar solo los cambios locales si otro dispositivo actualizó la configuración.
+    const updated = row
+      ? await cloudRequest(owner, 'configuracion?' + scopedQuery(owner) + '&actualizado_en='
+          + (version ? 'eq.' + encodeURIComponent(version) : 'is.null') + '&select=actualizado_en', {
+          method: 'PATCH', headers: { Prefer: 'return=representation' },
+          body: JSON.stringify({ datos, actualizado_en: nextVersion }),
+        })
+      : await cloudRequest(owner, 'configuracion?on_conflict=usuario_id&select=actualizado_en', {
+          method: 'POST', headers: { Prefer: 'resolution=ignore-duplicates,return=representation' },
+          body: JSON.stringify({ usuario_id: owner, datos, actualizado_en: nextVersion }),
+        });
+    if (updated?.length) return;
+  }
+  throw new Error('La configuración cambió en otro dispositivo.');
 }
 
 async function pushCloudChanges(owner, changes) {
@@ -387,16 +419,8 @@ async function pushCloudChanges(owner, changes) {
       await cloudRequest(owner, table + '?' + scopedQuery(owner) + '&' + column + '=eq.' + encodeURIComponent(id), { method: 'DELETE' });
     }
   }
-  if (changes.settings || changes.expenses) {
-    const configuration = await readCloudConfiguration(owner);
-    const datos = {
-      ...configuration,
-      settings: { ...emptyDatabase().settings, ...configuration.settings, ...changes.settings },
-      expenses: applyListChanges(configuration.expenses || [], changes.expenses, 'id'),
-    };
-    await cloudUpsert(owner, 'configuracion', {
-      usuario_id: owner, datos, actualizado_en: new Date().toISOString(),
-    }, 'usuario_id');
+  if (changes.settings || changes.expenses || changes.clientOverrides) {
+    await updateCloudConfiguration(owner, changes);
   }
 }
 
@@ -412,7 +436,7 @@ async function flushCloud(owner, reload) {
       const cached = JSON.parse(localStorage.getItem(cacheKey(owner)) || 'null');
       if (cached) {
         const { changes } = entry;
-        for (const [name, key] of Object.entries({ collections: 'id', alerts: 'id', closures: 'date', expenses: 'id' })) {
+        for (const [name, key] of Object.entries(cloudLists)) {
           cached[name] = applyListChanges(cached[name], changes[name], key);
         }
         Object.assign(cached.settings, changes.settings);

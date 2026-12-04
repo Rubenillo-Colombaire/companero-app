@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Compañero · Mi ruta</title>
-<link rel="stylesheet" href="assets/companero.css?v=clientes1">
+<link rel="stylesheet" href="assets/companero.css?v=clientes3">
 <style>
 @page { size: A4 landscape; margin: 8mm; }
 .sheet{font-family:Arial,sans-serif;color:#111;background:white;border:1px solid #333;padding:7mm;font-size:11px}.sheethead{display:grid;grid-template-columns:1fr 1.25fr 1fr;gap:15px;min-height:37mm}.sheettitle{text-align:center;padding-top:7px}.sheettitle h2{font-family:Arial,sans-serif;font-size:25px;margin:7px 0}.pfield{display:flex;align-items:center;justify-content:space-between;gap:10px;border-bottom:1px solid #777;min-height:24px;padding:3px 2px}.pfield strong{overflow-wrap:anywhere;font-size:12px;text-align:right}.barline{display:grid;grid-template-columns:1fr 1fr;border:1px solid #333;text-align:center;margin:7px 0;height:19mm}.barline>div+div{border-left:1px solid #333}.barline small{color:#222;font-size:9px}.sheetbody{display:grid;grid-template-columns:1.1fr 1fr 1.1fr;gap:18px;min-height:88mm}.sheetbody h3{text-align:center;border-bottom:1px solid #333;margin:0 0 7px;padding:5px;font-size:12px}.weight,.cashbox,.midblank{border:1px solid #777;padding:8px}.midblank>div{margin-bottom:9px}.filters{max-width:210px;margin:16px auto 0}.filters h3{margin-top:12px}.breakdown{margin-top:10px;padding:8px;border:1px solid #aaa;font-size:10px;overflow-wrap:anywhere}.signatures{display:flex;justify-content:space-around;margin-top:14mm;padding-top:8mm;font-size:11px}.signatures span{border-top:1px solid #555;min-width:34%;text-align:center;padding-top:6px}
@@ -77,9 +77,25 @@
     <div class="no-print">
       <label for="clientSearch">Buscar por local o población</label>
       <input id="clientSearch" type="search" autocomplete="off" placeholder="Ej. Finca o Catarroja">
+      <button id="clientArchiveToggle" class="secondary client-archive-toggle" type="button" aria-pressed="false">Eliminados</button>
     </div>
+    <p class="hint hidden" id="clientManageStatus" role="status"></p>
     <p class="hint" id="clientCount" role="status"></p>
     <div id="clientResults"></div>
+    <dialog id="clientEditor" class="client-editor" aria-labelledby="clientEditorTitle">
+      <form id="clientEditForm">
+        <h2 id="clientEditorTitle">Editar cliente</h2>
+        <label for="clientEditName">Nombre del local</label>
+        <input id="clientEditName" type="text" required autocomplete="off">
+        <label for="clientEditTown">Población</label>
+        <input id="clientEditTown" type="text" autocomplete="off">
+        <p id="clientEditStatus" class="hint" role="status"></p>
+        <div class="actions form-actions">
+          <button type="submit">Guardar cambios</button>
+          <button type="button" class="secondary" id="clientEditCancel">Cancelar</button>
+        </div>
+      </form>
+    </dialog>
   </div>
 </section>
 <section id="informes" class="hidden"><div class="card no-print"><h2>📊 Informe por fechas</h2><div class="grid"><div><label for="from">Desde</label><input type="date" id="from"></div><div><label for="to">Hasta</label><input type="date" id="to"></div></div><div class="actions" style="margin-top:12px"><button onclick="render()">Actualizar</button><button class="secondary" onclick="document.body.classList.remove('print-closure');window.print()">🖨️ Imprimir / PDF</button><button class="secondary" onclick="csv()">⬇️ Exportar CSV</button><button class="secondary" onclick="backup()">💾 Copia JSON</button></div></div><div class="card"><h2>Resumen del período</h2><div id="report"></div></div></section>
@@ -108,7 +124,7 @@
 <script src="assets/jspdf.umd.min.js"></script>
 <script>
 const emptyDatabase = () => ({
-  collections: [], alerts: [], expenses: [], closures: [],
+  collections: [], alerts: [], expenses: [], closures: [], clientOverrides: [],
   settings: { plate: '', driver: '', route: '', openingCash: 0 },
 });
 let db = emptyDatabase(), editing = null;
@@ -327,7 +343,7 @@ window.addEventListener('hashchange', () => {
 });
 </script>
 <script src="assets/supabase-auth.min.js"></script>
-<script src="assets/companero-places.js?v=clientes2"></script>
-<script src="assets/companero-clients.js?v=clientes2"></script>
-<script src="assets/companero-cloud.js?v=clientes1"></script>
+<script src="assets/companero-places.js?v=clientes3"></script>
+<script src="assets/companero-clients.js?v=clientes3"></script>
+<script src="assets/companero-cloud.js?v=clientes3"></script>
 </body></html>

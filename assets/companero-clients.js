@@ -1,12 +1,16 @@
 const clientSearch = $('clientSearch');
 const clientResults = $('clientResults');
 const clientCount = $('clientCount');
+const clientArchiveToggle = $('clientArchiveToggle');
+const clientEditor = $('clientEditor');
 const clientDate = new Intl.DateTimeFormat('es-ES', { dateStyle: 'medium' });
 let clients = [], expandedClient = '';
 let directoryData = null, directorySnapshot = null;
+let showArchivedClients = false, editingClientKey = '';
 
 const clientNameKey = (value, keepEnye = true) => placeKey(value, keepEnye).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const isClientLetter = letter => Boolean(letter && /^\p{L}$/u.test(letter));
+const clientSignature = (label, town) => JSON.stringify([clientNameKey(label), clientNameKey(town)]);
 
 function clientLetterEdit(a, b) {
   const [shorter, longer] = a.length <= b.length ? [a, b] : [b, a];
@@ -47,16 +51,30 @@ function closeClientTowns(a, b, towns) {
 
 function collectClientVariants(data) {
   const variants = new Map();
+  const overrides = new Map((data.clientOverrides || []).map(override => [override.id, override]));
   for (const [kind, records] of [['collections', data.collections], ['alerts', data.alerts]]) {
     for (const row of records) {
-      const label = (row.client || '').trim(), town = (row.town || '').trim();
+      const originalLabel = (row.client || '').trim(), originalTown = (row.town || '').trim();
+      const source = clientSignature(originalLabel, originalTown);
+      const override = overrides.get(source);
+      const label = override?.label ?? originalLabel, town = override?.town ?? originalTown;
       const nameKey = clientNameKey(label), townKey = clientNameKey(town);
       if (!nameKey) continue;
-      const key = JSON.stringify([nameKey, townKey]);
-      if (!variants.has(key)) variants.set(key, { key, nameKey, townKey, label, town, date: '', collections: [], alerts: [] });
+      const archived = Boolean(override?.archived);
+      const signature = clientSignature(label, town);
+      const key = archived ? 'archived:' + signature : signature;
+      if (!variants.has(key)) variants.set(key, {
+        key, nameKey, townKey, label, town, date: '', archived, manual: false,
+        sources: new Map(), collections: [], alerts: [],
+      });
       const variant = variants.get(key);
       variant[kind].push(row);
-      if (row.date > variant.date) Object.assign(variant, { label, town, date: row.date });
+      variant.sources.set(source, { label: originalLabel, town: originalTown });
+      if ((override?.manual && !variant.manual) || (Boolean(override?.manual) === variant.manual && row.date > variant.date)) {
+        Object.assign(variant, { label, town });
+      }
+      variant.date = row.date > variant.date ? row.date : variant.date;
+      variant.manual ||= Boolean(override?.manual);
     }
   }
   return [...variants.values()];
@@ -70,7 +88,7 @@ function combineClientVariants(variants, buckets) {
         const a = candidates[i];
         for (let j = i + 1; j < candidates.length; j++) {
           const b = candidates[j];
-          if (!isMatch(a, b)) continue;
+          if (a.archived || b.archived || a.manual || b.manual || !isMatch(a, b)) continue;
           links.get(a).add(b);
           links.get(b).add(a);
         }
@@ -108,7 +126,10 @@ function buildClientDirectory(data) {
   ]);
   const knownNames = new Map();
   for (const group of groups) {
-    for (const nameKey of new Set(group.map(variant => variant.nameKey))) {
+    const names = new Set(group.flatMap(variant => [
+      variant.nameKey, ...[...variant.sources.values()].map(({ label }) => clientNameKey(label)),
+    ]));
+    for (const nameKey of names) {
       if (!knownNames.has(nameKey)) knownNames.set(nameKey, []);
       knownNames.get(nameKey).push(group);
     }
@@ -116,12 +137,16 @@ function buildClientDirectory(data) {
 
   const unresolved = [];
   for (const variant of unlocated) {
+    if (variant.archived || variant.manual) {
+      unresolved.push(variant);
+      continue;
+    }
     let matches = knownNames.get(variant.nameKey);
     if (!matches) {
       matches = [...new Set([...knownNames]
         .filter(([name]) => closeClientNames(variant.nameKey, name)).flatMap(([, groupsForName]) => groupsForName))];
     }
-    if (matches.length === 1) matches[0].push(variant);
+    if (matches.length === 1 && !matches[0][0].archived) matches[0].push(variant);
     else unresolved.push(variant);
   }
   groups.push(...combineClientVariants(unresolved, [
@@ -135,9 +160,13 @@ function buildClientDirectory(data) {
       || b.date.localeCompare(a.date)
       || placeOrder.compare(a.label, b.label)
       || placeOrder.compare(a.town, b.town));
+    const primary = ranked[0];
+    const aliases = new Map(group.flatMap(variant => [...variant.sources]));
+    aliases.set(clientSignature(primary.label, primary.town), { label: primary.label, town: primary.town });
     return {
-      ...ranked[0],
-      aliases: group.map(({ label, town }) => ({ label, town })),
+      ...primary,
+      sourceIds: [...new Set(group.flatMap(variant => [...variant.sources.keys()]))],
+      aliases: [...aliases.values()],
       collections: group.flatMap(variant => variant.collections),
       alerts: group.flatMap(variant => variant.alerts),
     };
@@ -163,6 +192,11 @@ function resetClientDirectory() {
   directoryData = null;
   directorySnapshot = null;
   expandedClient = '';
+  showArchivedClients = false;
+  editingClientKey = '';
+  clientArchiveToggle.setAttribute('aria-pressed', 'false');
+  if (clientEditor.open) clientEditor.close();
+  clientManageMessage('');
   clientSearch.value = '';
   clientCount.textContent = '';
   clientResults.replaceChildren();
@@ -170,11 +204,12 @@ function resetClientDirectory() {
 
 function renderClientResults() {
   const query = clientNameKey(clientSearch.value, false);
-  const matches = clients.filter(client => client.aliases.some(({ label, town }) =>
+  const visible = clients.filter(client => client.archived === showArchivedClients);
+  const matches = visible.filter(client => client.aliases.some(({ label, town }) =>
     clientNameKey(label + ' ' + (town || client.town), false).includes(query)));
   const historyOpen = clientResults.querySelector('.client-entry[open] .client-history')?.open;
-  clientCount.textContent = query ? matches.length + ' de ' + clients.length + ' clientes'
-    : clients.length + (clients.length === 1 ? ' cliente' : ' clientes');
+  clientCount.textContent = query ? matches.length + ' de ' + visible.length + ' clientes'
+    : visible.length + (visible.length === 1 ? ' cliente' : ' clientes');
   const entries = matches.map(client => {
     const entry = document.createElement('details');
     entry.className = 'client-entry';
@@ -185,6 +220,12 @@ function renderClientResults() {
       const history = entry.querySelector('.client-history');
       if (history && historyOpen) history.open = true;
     }
+    entry.addEventListener('click', event => {
+      const action = event.target.closest('button[data-client-action]')?.dataset.clientAction;
+      if (action === 'edit') openClientEditor(client);
+      if (action === 'archive') archiveClient(client);
+      if (action === 'restore') restoreClient(client);
+    });
     entry.addEventListener('toggle', () => {
       if (!entry.isConnected) return;
       if (entry.open) {
@@ -201,7 +242,11 @@ function renderClientResults() {
     return entry;
   });
   clientResults.replaceChildren(...entries);
-  if (!matches.length) clientResults.innerHTML = query ? '<p class="muted">No hay clientes que coincidan.</p>' : '<p class="muted">Los clientes aparecerán al guardar recogidas o avisos.</p>';
+  if (!matches.length) {
+    const message = query ? 'No hay clientes que coincidan.'
+      : showArchivedClients ? 'No hay clientes eliminados.' : 'Los clientes aparecerán al guardar recogidas o avisos.';
+    clientResults.innerHTML = `<p class="muted">${message}</p>`;
+  }
 }
 
 function clientDetailHTML(client) {
@@ -222,6 +267,10 @@ function clientDetailHTML(client) {
     ['Pagos registrados', money(paidAmount)],
   ];
   return `<div class="client-content">
+    <div class="client-actions no-print">
+      ${client.archived ? '<button type="button" class="secondary" data-client-action="restore">Restaurar</button>'
+        : '<button type="button" class="secondary" data-client-action="edit">Editar</button><button type="button" class="danger" data-client-action="archive">Eliminar</button>'}
+    </div>
     <dl class="stats">${stats.map(([label, value]) => `<div class="stat"><dt>${label}</dt><dd><strong>${esc(value)}</strong></dd></div>`).join('')}</dl>
     ${paid.length ? `<p class="hint">Media de ${paid.length} ${paid.length === 1 ? 'recogida con pago' : 'recogidas con pago'} · Efectivo ${money(payments.cash)} · Productos ${money(payments.products)} · Vales ${money(payments.vouchers * 5)}</p>` : '<p class="hint">Aún no hay pagos registrados.</p>'}
     ${pendingAlerts ? `<p class="hint">${pendingAlerts} ${pendingAlerts === 1 ? 'aviso pendiente' : 'avisos pendientes'}</p>` : ''}
@@ -229,4 +278,89 @@ function clientDetailHTML(client) {
   </div>`;
 }
 
+function clientManageMessage(message) {
+  const status = $('clientManageStatus');
+  status.textContent = message;
+  status.classList.toggle('hidden', !message);
+}
+
+function openClientEditor(client) {
+  editingClientKey = client.key;
+  $('clientEditName').value = client.label;
+  $('clientEditTown').value = client.town;
+  $('clientEditStatus').textContent = '';
+  clientManageMessage('');
+  clientEditor.showModal();
+  $('clientEditName').focus();
+}
+
+function saveClientOverrides(sourceClients, label, town, archived, manual) {
+  const overrides = new Map((db.clientOverrides || []).map(override => [override.id, override]));
+  for (const client of sourceClients) {
+    for (const id of client.sourceIds) overrides.set(id, { id, label, town, archived, manual });
+  }
+  db.clientOverrides = [...overrides.values()];
+  return persist();
+}
+
+function saveClientEdit(event) {
+  event.preventDefault();
+  const current = getClientDirectory();
+  const client = current.find(item => item.key === editingClientKey && !item.archived);
+  if (!client) {
+    $('clientEditStatus').textContent = 'La ficha ha cambiado. Cierra el editor y vuelve a abrirla.';
+    return;
+  }
+  const label = val('clientEditName').trim(), town = val('clientEditTown').trim();
+  if (!clientNameKey(label)) {
+    $('clientEditStatus').textContent = 'Escribe el nombre del local.';
+    $('clientEditName').focus();
+    return;
+  }
+  if (label === client.label && town === client.town) {
+    clientEditor.close();
+    return;
+  }
+  const targetKey = clientSignature(label, town);
+  const target = current.find(item => item !== client && !item.archived && item.key === targetKey);
+  if (target && !confirm(`Ya existe «${target.label}» ${target.town ? 'en ' + target.town : 'sin población'}. ¿Unir las dos fichas y sus historiales?`)) return;
+  expandedClient = targetKey;
+  if (!saveClientOverrides(target ? [client, target] : [client], label, town, false, true)) {
+    expandedClient = client.key;
+    return;
+  }
+  if (!clientResults.querySelector('details[open]')) {
+    clientSearch.value = '';
+    renderClientResults();
+  }
+  clientEditor.close();
+  clientManageMessage(target ? 'Fichas unidas.' : 'Cliente actualizado.');
+  clientResults.querySelector('details[open] > summary')?.focus();
+}
+
+function archiveClient(client) {
+  const name = client.town ? `«${client.label}» (${client.town})` : `«${client.label}»`;
+  if (!confirm(`¿Eliminar ${name} de Clientes? Su historial seguirá disponible en Eliminados y podrás restaurarlo.`)) return;
+  if (saveClientOverrides([client], client.label, client.town, true, client.manual)) {
+    expandedClient = '';
+    clientManageMessage('Cliente eliminado. Puedes recuperarlo en Eliminados.');
+  }
+}
+
+function restoreClient(client) {
+  if (saveClientOverrides([client], client.label, client.town, false, client.manual)) {
+    expandedClient = '';
+    clientManageMessage('Cliente restaurado en el directorio.');
+  }
+}
+
 clientSearch.addEventListener('input', renderClientResults);
+clientArchiveToggle.addEventListener('click', () => {
+  showArchivedClients = !showArchivedClients;
+  expandedClient = '';
+  clientArchiveToggle.setAttribute('aria-pressed', String(showArchivedClients));
+  renderClientResults();
+});
+$('clientEditForm').addEventListener('submit', saveClientEdit);
+$('clientEditCancel').addEventListener('click', () => clientEditor.close());
+clientEditor.addEventListener('close', () => { if (!clientEditor.open) editingClientKey = ''; });

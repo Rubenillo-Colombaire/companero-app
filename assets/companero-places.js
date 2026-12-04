@@ -10,7 +10,7 @@ function placeMatches(value, forLocal, currentTown) {
   const prefix = clientNameKey(value, false);
   if (!prefix) return [];
   const matches = new Map(), localsWithTown = new Set();
-  const entries = forLocal ? getClientDirectory() : [...db.collections, ...db.alerts];
+  const entries = forLocal ? getClientDirectory().filter(client => !client.archived) : [...db.collections, ...db.alerts];
   for (const entry of entries) {
     const town = (entry.town || '').trim();
     const label = forLocal ? entry.label : town;
