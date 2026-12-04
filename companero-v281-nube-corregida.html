@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Compañero · Mi ruta</title>
-<link rel="stylesheet" href="assets/companero.css?v=lugares1">
+<link rel="stylesheet" href="assets/companero.css?v=clientes1">
 <style>
 @page { size: A4 landscape; margin: 8mm; }
 .sheet{font-family:Arial,sans-serif;color:#111;background:white;border:1px solid #333;padding:7mm;font-size:11px}.sheethead{display:grid;grid-template-columns:1fr 1.25fr 1fr;gap:15px;min-height:37mm}.sheettitle{text-align:center;padding-top:7px}.sheettitle h2{font-family:Arial,sans-serif;font-size:25px;margin:7px 0}.pfield{display:flex;align-items:center;justify-content:space-between;gap:10px;border-bottom:1px solid #777;min-height:24px;padding:3px 2px}.pfield strong{overflow-wrap:anywhere;font-size:12px;text-align:right}.barline{display:grid;grid-template-columns:1fr 1fr;border:1px solid #333;text-align:center;margin:7px 0;height:19mm}.barline>div+div{border-left:1px solid #333}.barline small{color:#222;font-size:9px}.sheetbody{display:grid;grid-template-columns:1.1fr 1fr 1.1fr;gap:18px;min-height:88mm}.sheetbody h3{text-align:center;border-bottom:1px solid #333;margin:0 0 7px;padding:5px;font-size:12px}.weight,.cashbox,.midblank{border:1px solid #777;padding:8px}.midblank>div{margin-bottom:9px}.filters{max-width:210px;margin:16px auto 0}.filters h3{margin-top:12px}.breakdown{margin-top:10px;padding:8px;border:1px solid #aaa;font-size:10px;overflow-wrap:anywhere}.signatures{display:flex;justify-content:space-around;margin-top:14mm;padding-top:8mm;font-size:11px}.signatures span{border-top:1px solid #555;min-width:34%;text-align:center;padding-top:6px}
@@ -29,7 +29,7 @@
   <div><button class="secondary" onclick="cloudRefresh()">Actualizar</button>
   <button class="secondary" id="cloudLogoutButton" onclick="cloudLogout()">Salir</button></div>
 </div>
-<nav class="no-print" id="nav"><button class="active" data-tab="inicio">🏠 Inicio</button><button class="secondary" data-tab="recogidas">⚖️ Recogidas</button><button class="secondary" data-tab="avisos">🔔 Avisos</button><button class="secondary" data-tab="informes">📊 Informes</button><button class="secondary" data-tab="cierre">🚛 Cierre CENRESA</button></nav>
+<nav class="no-print" id="nav"><button class="active" data-tab="inicio">🏠 Inicio</button><button class="secondary" data-tab="recogidas">⚖️ Recogidas</button><button class="secondary" data-tab="avisos">🔔 Avisos</button><button class="secondary" data-tab="clientes">Clientes</button><button class="secondary" data-tab="informes">📊 Informes</button><button class="secondary" data-tab="cierre">🚛 Cierre CENRESA</button></nav>
 <section id="inicio">
 <div class="card hero"><h2>Mi jornada · <span id="today"></span></h2><div class="stats">
 <div class="stat"><small>⚖️ Kilos recogidos</small><strong id="sKg">0</strong></div><div class="stat"><small>💶 Efectivo</small><strong id="sCash">0 €</strong></div>
@@ -71,6 +71,17 @@
 <div class="actions" style="margin-top:12px"><button id="saveAlertButton" onclick="saveAlert()">Añadir aviso</button><button class="secondary" onclick="resetAlertForm()">Limpiar</button></div>
 <p class="hint">Avisos en una sola lista, aunque cambies la fecha. Plazo habitual: 5 días laborables; aviso de atención al cuarto. Festivos no descontados automáticamente.</p></div>
 <div class="card"><h2>Avisos pendientes</h2><div id="alerts"></div></div><div class="card"><h2>Avisos completados</h2><div id="doneAlerts"></div></div></section>
+<section id="clientes" class="hidden">
+  <div class="card">
+    <h2>Clientes</h2>
+    <div class="no-print">
+      <label for="clientSearch">Buscar por local o población</label>
+      <input id="clientSearch" type="search" autocomplete="off" placeholder="Ej. Finca o Catarroja">
+    </div>
+    <p class="hint" id="clientCount" role="status"></p>
+    <div id="clientResults"></div>
+  </div>
+</section>
 <section id="informes" class="hidden"><div class="card no-print"><h2>📊 Informe por fechas</h2><div class="grid"><div><label for="from">Desde</label><input type="date" id="from"></div><div><label for="to">Hasta</label><input type="date" id="to"></div></div><div class="actions" style="margin-top:12px"><button onclick="render()">Actualizar</button><button class="secondary" onclick="document.body.classList.remove('print-closure');window.print()">🖨️ Imprimir / PDF</button><button class="secondary" onclick="csv()">⬇️ Exportar CSV</button><button class="secondary" onclick="backup()">💾 Copia JSON</button></div></div><div class="card"><h2>Resumen del período</h2><div id="report"></div></div></section>
 <section id="cierre" class="hidden">
 <div class="card no-print"><h2>🚛 Configuración habitual</h2><p class="hint">Se sincroniza con la nube. Puedes cambiarla sin modificar los cierres ya guardados.</p><div class="grid"><div><label for="plate">Matrícula</label><input id="plate"></div><div><label for="driver">Chófer</label><input id="driver"></div></div><label for="route">Ruta</label><input id="route"><button class="secondary" onclick="saveSettings()">Guardar mis datos</button></div>
@@ -139,7 +150,8 @@ function editAlert(id){let a=db.alerts.find(x=>x.id===id);if(!a)return;resetAler
 function workdaysElapsed(date){if(!date)return 0;let start=new Date(date+'T12:00:00'),end=new Date(iso()+'T12:00:00');let n=0;for(let d=new Date(start);d<end&&n<999;){d.setDate(d.getDate()+1);if(d.getDay()!==0&&d.getDay()!==6)n++}return n}
 function toggleAlert(id){let a=db.alerts.find(x=>x.id===id);if(a){a.done=!a.done;persist()}}
 function removeAlert(id){if(confirm('¿Eliminar este aviso?')){db.alerts=db.alerts.filter(x=>x.id!==id);persist()}}
-function collectionHTML(o){return `<div class="row"><b>${esc(o.client)} · ${num(o.kg)} kg</b><span>${esc(o.date)} · ${esc(o.town)} · Efectivo ${money(o.cash)} · Productos ${money(o.products)} · ${num(o.vouchers)} vales · ${num(o.filters)} filtros · ${esc(o.status||'finalizado')}${o.acc?' · ACUMULADO':''}${o.notes?' · '+esc(o.notes):''}</span><div class="no-print"><button class="secondary" onclick="editCollection('${o.id}')">Editar</button> <button class="danger" onclick="removeCollection('${o.id}')">Eliminar</button></div></div>`}
+function collectionSummaryHTML(o){return `<b>${esc(o.client)} · ${num(o.kg)} kg</b><span>${esc(o.date)} · ${esc(o.town)} · Efectivo ${money(o.cash)} · Productos ${money(o.products)} · ${num(o.vouchers)} vales · ${num(o.filters)} filtros · ${esc(o.status||'finalizado')}${o.acc?' · ACUMULADO':''}${o.notes?' · '+esc(o.notes):''}</span>`}
+function collectionHTML(o){return `<div class="row">${collectionSummaryHTML(o)}<div class="no-print"><button class="secondary" onclick="editCollection('${o.id}')">Editar</button> <button class="danger" onclick="removeCollection('${o.id}')">Eliminar</button></div></div>`}
 function alertHTML(a){let elapsed=workdaysElapsed(a.date),deadline=a.done?'':elapsed>=6?'🚨 Plazo superado':elapsed===5?'🔴 Día 5':elapsed===4?'🟠 Día 4':'🟢 En plazo';return `<div class="row"><b>${esc(a.client)}</b><span>${esc(a.town)} · Avisado: ${esc(a.date)} · ${a.plannedDate?'📅 Programado: '+esc(humanDate(a.plannedDate)):'📋 No programado'}${deadline?' · '+deadline:''}${a.notes?' · '+esc(a.notes):''}</span><div class="no-print"><button class="secondary" onclick="editAlert('${a.id}')">Editar</button> <button class="secondary" onclick="toggleAlert('${a.id}')">${a.done?'Reabrir':'✓ Completar'}</button> <button class="danger" onclick="removeAlert('${a.id}')">Eliminar</button></div></div>`}
 function totals(rows){return rows.reduce((a,o)=>{['kg','cash','products','vouchers','filters'].forEach(k=>a[k]+=Number(o[k]||0));if(o.acc)a.acc+=Number(o.kg||0);return a},{kg:0,cash:0,products:0,vouchers:0,filters:0,acc:0})}
 const monthFormatter = new Intl.DateTimeFormat('es-ES', { month: 'long', year: 'numeric' });
@@ -221,6 +233,7 @@ function render() {
     $('report').innerHTML = `<p><b>${filtered.length}</b> recogidas · <b>${num(r.kg)} kg</b> · Efectivo <b>${money(r.cash)}</b> · Productos <b>${money(r.products)}</b> · Vales <b>${num(r.vouchers)}</b> (${money(r.vouchers * 5)}) · Acumulado <b>${num(r.acc)} kg</b> · Filtros limpiados <b>${num(r.filters)}</b></p>`
       + (filtered.map(collectionHTML).join('') || '<p>Sin recogidas en estas fechas.</p>');
   }
+  if (currentTab === 'clientes') renderClients();
   if (currentTab === 'cierre') closeRender();
 }
 function download(name,content,type){let blob=new Blob([content],{type}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
@@ -314,6 +327,7 @@ window.addEventListener('hashchange', () => {
 });
 </script>
 <script src="assets/supabase-auth.min.js"></script>
-<script src="assets/companero-places.js"></script>
-<script src="assets/companero-cloud.js"></script>
+<script src="assets/companero-places.js?v=clientes1"></script>
+<script src="assets/companero-clients.js"></script>
+<script src="assets/companero-cloud.js?v=clientes1"></script>
 </body></html>

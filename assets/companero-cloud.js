@@ -52,6 +52,7 @@ function setCloudAccount(user = '') {
     db = emptyDatabase();
     clearForm();
     resetAlertForm();
+    resetClientDirectory();
     $('cloudPassword').value = '';
     togglePassword(false);
     for (const id of ['expenseName', 'expenseAmount', 'closeMessage']) {

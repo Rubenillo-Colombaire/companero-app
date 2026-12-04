@@ -1,7 +1,9 @@
 const placeOrder = new Intl.Collator('es-ES', { sensitivity: 'base' });
 
-function placeKey(value) {
-  return value.trim().replace(/\s+/gu, ' ').toLocaleLowerCase('es-ES').normalize('NFD').replace(/\p{M}/gu, '');
+function placeKey(value, keepEnye = false) {
+  const text = value.trim().replace(/\s+/gu, ' ').toLocaleLowerCase('es-ES').normalize('NFD');
+  if (keepEnye) return text.replace(/n\u0303|\p{M}/gu, part => part.startsWith('n') ? 'ñ' : '');
+  return text.replace(/\p{M}/gu, '');
 }
 
 function placeMatches(value, forLocal, currentTown) {
@@ -51,13 +53,14 @@ function bindPlaceSuggestions(input, townInput = null) {
   input.setAttribute('aria-autocomplete', 'list');
   input.setAttribute('aria-controls', list.id);
   input.setAttribute('aria-expanded', 'false');
-  let matches = [], active = -1;
+  let matches = [], active = -1, press = null;
 
   function close() {
     list.hidden = true;
     list.replaceChildren();
     matches = [];
     active = -1;
+    press = null;
     input.setAttribute('aria-expanded', 'false');
     input.removeAttribute('aria-activedescendant');
   }
@@ -67,10 +70,13 @@ function bindPlaceSuggestions(input, townInput = null) {
     matches = placeMatches(input.value, Boolean(townInput), townInput?.value || '');
     if (!matches.length) return;
     list.append(...matches.map((match, index) => {
-      const option = document.createElement('div');
+      const option = document.createElement('button');
+      option.type = 'button';
+      option.tabIndex = -1;
       option.id = list.id + '-' + index;
       option.setAttribute('role', 'option');
       option.setAttribute('aria-selected', 'false');
+      option.dataset.index = index;
       option.textContent = match.label;
       if (townInput && match.town) {
         const town = document.createElement('small');
@@ -92,11 +98,37 @@ function bindPlaceSuggestions(input, townInput = null) {
     close();
   }
 
-  // Mantiene el foco del campo hasta que se complete el toque o clic en la opción.
-  list.addEventListener('pointerdown', event => { if (event.button === 0) event.preventDefault(); });
+  list.addEventListener('pointerdown', event => {
+    const option = event.target.closest('[role="option"]');
+    if (!option || event.button !== 0 || !event.isPrimary) return;
+    press = { option, id: event.pointerId, x: event.clientX, y: event.clientY };
+    event.preventDefault();
+  });
+  window.addEventListener('pointerup', event => {
+    if (press?.id !== event.pointerId) return;
+    const { option, x, y } = press;
+    press = null;
+    const target = document.elementFromPoint(event.clientX, event.clientY);
+    if (option.contains(target) && Math.hypot(event.clientX - x, event.clientY - y) < 14) {
+      select(Number(option.dataset.index));
+    } else if (document.activeElement !== input) {
+      close();
+    }
+  });
+  window.addEventListener('pointercancel', event => {
+    if (press?.id !== event.pointerId) return;
+    press = null;
+    if (document.activeElement !== input) close();
+  });
+  document.addEventListener('pointerdown', event => {
+    if (!list.hidden && !wrapper.contains(event.target)) close();
+  });
   input.addEventListener('input', event => { if (!event.isComposing) show(); });
   input.addEventListener('compositionend', show);
-  input.addEventListener('blur', close);
+  // Safari puede quitar el foco antes de entregar el toque a la sugerencia.
+  input.addEventListener('blur', event => {
+    if (!press && event.relatedTarget && !wrapper.contains(event.relatedTarget)) close();
+  });
   input.addEventListener('keydown', event => {
     if (event.isComposing) return;
     if (event.key === 'Escape' && !list.hidden) {

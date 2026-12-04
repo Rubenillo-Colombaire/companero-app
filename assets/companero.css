@@ -63,17 +63,39 @@ textarea[readonly] { background: #edf7f4; }
 .place-field { position: relative; }
 .place-suggestions {
   position: absolute; z-index: 3; inset: calc(100% + .2rem) 0 auto;
-  max-height: 12rem; overflow: auto; overscroll-behavior: contain;
+  max-height: 12rem; overflow: auto; overscroll-behavior: contain; touch-action: pan-y;
   background: #fff; border: 1px solid #a9c2c3; border-radius: .65rem;
   box-shadow: 0 .45rem 1rem #244d452b;
 }
 .place-suggestions [role="option"] {
-  min-height: 44px; padding: .5rem .65rem; cursor: pointer; overflow-wrap: anywhere;
+  display: block; width: 100%; min-height: 44px; padding: .5rem .65rem;
+  color: var(--ink); background: #fff; border: 0; border-radius: 0;
+  text-align: left; cursor: pointer; overflow-wrap: anywhere;
 }
 .place-suggestions [role="option"] + [role="option"] { border-top: 1px solid var(--line); }
 .place-suggestions [role="option"]:hover,
 .place-suggestions [aria-selected="true"] { color: #00574d; background: #e4f4ed; }
 .place-suggestions small { display: block; }
+.client-entry { border: 1px solid var(--line); border-radius: .82rem; margin-top: .55rem; }
+.client-entry > summary {
+  display: flex; align-items: center; gap: .65rem; min-height: 48px;
+  padding: .63rem .85rem; list-style: none; cursor: pointer; overflow-wrap: anywhere;
+}
+.client-entry > summary::before, .client-history > summary::before {
+  content: ""; flex: 0 0 .45rem; height: .45rem; border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor; transform: rotate(-45deg);
+}
+.client-entry[open] > summary { color: #00574d; background: #e4f4ed; border-radius: .8rem .8rem 0 0; }
+.client-entry small { display: block; }
+.client-content { padding: .8rem; }
+.client-content .stats { margin: 0; }
+.client-content dt { font-weight: 650; color: var(--muted); font-size: .94rem; }
+.client-content dd { margin: 0; }
+.client-history { border-top: 1px solid var(--line); margin-top: .75rem; }
+.client-history > summary {
+  display: flex; align-items: center; gap: .65rem; min-height: 44px;
+  padding: .65rem .15rem .2rem; list-style: none; cursor: pointer; font-weight: 700;
+}
 .row { padding: .65rem 0; border-bottom: 1px solid #dce8e7; overflow-wrap: anywhere; }
 .row:last-child { border: 0; }
 .row b { display: block; }
