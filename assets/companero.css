@@ -60,6 +60,20 @@ input, select, textarea {
 }
 textarea { min-height: 5.2rem; }
 textarea[readonly] { background: #edf7f4; }
+.place-field { position: relative; }
+.place-suggestions {
+  position: absolute; z-index: 3; inset: calc(100% + .2rem) 0 auto;
+  max-height: 12rem; overflow: auto; overscroll-behavior: contain;
+  background: #fff; border: 1px solid #a9c2c3; border-radius: .65rem;
+  box-shadow: 0 .45rem 1rem #244d452b;
+}
+.place-suggestions [role="option"] {
+  min-height: 44px; padding: .5rem .65rem; cursor: pointer; overflow-wrap: anywhere;
+}
+.place-suggestions [role="option"] + [role="option"] { border-top: 1px solid var(--line); }
+.place-suggestions [role="option"]:hover,
+.place-suggestions [aria-selected="true"] { color: #00574d; background: #e4f4ed; }
+.place-suggestions small { display: block; }
 .row { padding: .65rem 0; border-bottom: 1px solid #dce8e7; overflow-wrap: anywhere; }
 .row:last-child { border: 0; }
 .row b { display: block; }
