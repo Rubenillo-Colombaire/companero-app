@@ -7,25 +7,25 @@ function placeKey(value, keepEnye = false) {
 }
 
 function placeMatches(value, forLocal, currentTown) {
-  const prefix = placeKey(value);
+  const prefix = clientNameKey(value, false);
   if (!prefix) return [];
   const matches = new Map(), localsWithTown = new Set();
-  for (const rows of [db.collections, db.alerts]) {
-    for (const row of rows) {
-      const town = (row.town || '').trim();
-      const label = forLocal ? (row.client || '').trim() : town;
-      const nameKey = placeKey(label);
-      if (!nameKey.startsWith(prefix)) continue;
-      const townKey = forLocal ? placeKey(town) : '';
-      const key = JSON.stringify([nameKey, townKey]);
-      if (townKey) localsWithTown.add(nameKey);
-      const date = row.date || '';
-      if (!matches.has(key) || date > matches.get(key).date) {
-        matches.set(key, { label, town, nameKey, townKey, date });
-      }
+  const entries = forLocal ? getClientDirectory() : [...db.collections, ...db.alerts];
+  for (const entry of entries) {
+    const town = (entry.town || '').trim();
+    const label = forLocal ? entry.label : town;
+    const nameKey = clientNameKey(label, false);
+    const hasAlias = forLocal && entry.aliases.some(alias => clientNameKey(alias.label, false).startsWith(prefix));
+    if (!nameKey.startsWith(prefix) && !hasAlias) continue;
+    const townKey = forLocal ? clientNameKey(town, false) : '';
+    const key = forLocal ? entry.key : nameKey;
+    if (townKey) localsWithTown.add(nameKey);
+    const date = entry.date || '';
+    if (!matches.has(key) || date > matches.get(key).date) {
+      matches.set(key, { label, town, nameKey, townKey, date });
     }
   }
-  const preferredTown = forLocal ? placeKey(currentTown) : '';
+  const preferredTown = forLocal ? clientNameKey(currentTown, false) : '';
   return [...matches.values()]
     .filter(option => !forLocal || option.townKey || !localsWithTown.has(option.nameKey))
     .sort((a, b) => Number(b.nameKey === prefix) - Number(a.nameKey === prefix)

@@ -3,31 +3,165 @@ const clientResults = $('clientResults');
 const clientCount = $('clientCount');
 const clientDate = new Intl.DateTimeFormat('es-ES', { dateStyle: 'medium' });
 let clients = [], expandedClient = '';
+let directoryData = null, directorySnapshot = null;
 
-function clientLookupKey(label, town) {
-  // La ñ distingue nombres aunque la búsqueda acepte letras sin tildes.
-  return JSON.stringify([placeKey(label, true), placeKey(town, true)]);
+const clientNameKey = (value, keepEnye = true) => placeKey(value, keepEnye).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const isClientLetter = letter => Boolean(letter && /^\p{L}$/u.test(letter));
+
+function clientLetterEdit(a, b) {
+  const [shorter, longer] = a.length <= b.length ? [a, b] : [b, a];
+  if (longer.length - shorter.length > 1 || shorter === longer) return '';
+  let i = 0;
+  while (i < shorter.length && shorter[i] === longer[i]) i++;
+  if (!isClientLetter(longer[i])) return '';
+  if (longer.length > shorter.length) {
+    if (shorter.slice(i) !== longer.slice(i + 1)) return '';
+    return longer[i] === longer[i - 1] || longer[i] === longer[i + 1] ? 'repeat' : 'insert';
+  }
+  if (!isClientLetter(shorter[i])) return '';
+  if (shorter.slice(i + 1) === longer.slice(i + 1)) return 'replace';
+  if (shorter[i] === longer[i + 1] && shorter[i + 1] === longer[i]
+      && shorter.slice(i + 2) === longer.slice(i + 2)) return 'swap';
+  return '';
+}
+
+function closeClientNames(a, b) {
+  if (!clientLetterEdit(a, b)) return false;
+  const tokensA = a.split(' '), tokensB = b.split(' ');
+  const changedToken = tokensA.findIndex((token, index) => token !== tokensB[index]);
+  if (changedToken < 0 || tokensA.length !== tokensB.length) return false;
+  const left = tokensA[changedToken], right = tokensB[changedToken];
+  return Math.min(left.length, right.length) >= 3;
+}
+
+function closeClientTowns(a, b, towns) {
+  const length = Math.min(a.length, b.length);
+  const edit = clientLetterEdit(a, b);
+  if (edit === 'repeat') return length >= 4;
+  if (!edit || length < 6) return false;
+  if (edit === 'swap') return true;
+  // Para otras erratas, la grafía más habitual debe aparecer también en otros locales.
+  const countA = towns.get(a).length, countB = towns.get(b).length;
+  return Math.min(countA, countB) === 1 && Math.max(countA, countB) >= 3;
+}
+
+function collectClientVariants(data) {
+  const variants = new Map();
+  for (const [kind, records] of [['collections', data.collections], ['alerts', data.alerts]]) {
+    for (const row of records) {
+      const label = (row.client || '').trim(), town = (row.town || '').trim();
+      const nameKey = clientNameKey(label), townKey = clientNameKey(town);
+      if (!nameKey) continue;
+      const key = JSON.stringify([nameKey, townKey]);
+      if (!variants.has(key)) variants.set(key, { key, nameKey, townKey, label, town, date: '', collections: [], alerts: [] });
+      const variant = variants.get(key);
+      variant[kind].push(row);
+      if (row.date > variant.date) Object.assign(variant, { label, town, date: row.date });
+    }
+  }
+  return [...variants.values()];
+}
+
+function combineClientVariants(variants, buckets) {
+  const links = new Map(variants.map(variant => [variant, new Set()]));
+  for (const [groups, isMatch] of buckets) {
+    for (const candidates of groups.values()) {
+      for (let i = 0; i < candidates.length; i++) {
+        const a = candidates[i];
+        for (let j = i + 1; j < candidates.length; j++) {
+          const b = candidates[j];
+          if (!isMatch(a, b)) continue;
+          links.get(a).add(b);
+          links.get(b).add(a);
+        }
+      }
+    }
+  }
+
+  const seen = new Set(), groups = [];
+  for (const variant of variants) {
+    if (seen.has(variant)) continue;
+    const component = [variant];
+    seen.add(variant);
+    for (const member of component) {
+      for (const neighbor of links.get(member)) {
+        if (seen.has(neighbor)) continue;
+        seen.add(neighbor);
+        component.push(neighbor);
+      }
+    }
+    // Una cadena de erratas puede unir dos nombres distintos. Solo agrupar coincidencias directas.
+    if (component.every(member => links.get(member).size === component.length - 1)) groups.push(component);
+    else groups.push(...component.map(member => [member]));
+  }
+  return groups;
+}
+
+function buildClientDirectory(data) {
+  const variants = collectClientVariants(data);
+  const known = variants.filter(variant => variant.townKey);
+  const unlocated = variants.filter(variant => !variant.townKey);
+  const towns = groupRows(known, variant => variant.townKey);
+  const groups = combineClientVariants(known, [
+    [towns, (a, b) => closeClientNames(a.nameKey, b.nameKey)],
+    [groupRows(known, variant => variant.nameKey), (a, b) => closeClientTowns(a.townKey, b.townKey, towns)],
+  ]);
+  const knownNames = new Map();
+  for (const group of groups) {
+    for (const nameKey of new Set(group.map(variant => variant.nameKey))) {
+      if (!knownNames.has(nameKey)) knownNames.set(nameKey, []);
+      knownNames.get(nameKey).push(group);
+    }
+  }
+
+  const unresolved = [];
+  for (const variant of unlocated) {
+    let matches = knownNames.get(variant.nameKey);
+    if (!matches) {
+      matches = [...new Set([...knownNames]
+        .filter(([name]) => closeClientNames(variant.nameKey, name)).flatMap(([, groupsForName]) => groupsForName))];
+    }
+    if (matches.length === 1) matches[0].push(variant);
+    else unresolved.push(variant);
+  }
+  groups.push(...combineClientVariants(unresolved, [
+    [groupRows(unresolved, variant => variant.townKey), (a, b) => closeClientNames(a.nameKey, b.nameKey)],
+  ]));
+
+  return groups.map(group => {
+    const ranked = [...group].sort((a, b) => Number(Boolean(b.townKey)) - Number(Boolean(a.townKey))
+      || (b.collections.length + b.alerts.length) - (a.collections.length + a.alerts.length)
+      || (towns.get(b.townKey)?.length || 0) - (towns.get(a.townKey)?.length || 0)
+      || b.date.localeCompare(a.date)
+      || placeOrder.compare(a.label, b.label)
+      || placeOrder.compare(a.town, b.town));
+    return {
+      ...ranked[0],
+      aliases: group.map(({ label, town }) => ({ label, town })),
+      collections: group.flatMap(variant => variant.collections),
+      alerts: group.flatMap(variant => variant.alerts),
+    };
+  }).sort((a, b) => placeOrder.compare(a.label, b.label) || placeOrder.compare(a.town, b.town));
+}
+
+function getClientDirectory() {
+  if (db !== directoryData || cloudSnapshot !== directorySnapshot) {
+    clients = buildClientDirectory(db);
+    directoryData = db;
+    directorySnapshot = cloudSnapshot;
+  }
+  return clients;
 }
 
 function renderClients() {
-  const groups = new Map();
-  for (const [kind, records] of [['collections', db.collections], ['alerts', db.alerts]]) {
-    for (const row of records) {
-      const label = (row.client || '').trim(), town = (row.town || '').trim();
-      if (!label) continue;
-      const key = clientLookupKey(label, town);
-      if (!groups.has(key)) groups.set(key, { key, label, town, date: '', collections: [], alerts: [] });
-      const client = groups.get(key);
-      client[kind].push(row);
-      if (row.date > client.date) Object.assign(client, { label, town, date: row.date });
-    }
-  }
-  clients = [...groups.values()].sort((a, b) => placeOrder.compare(a.label, b.label) || placeOrder.compare(a.town, b.town));
+  getClientDirectory();
   renderClientResults();
 }
 
 function resetClientDirectory() {
   clients = [];
+  directoryData = null;
+  directorySnapshot = null;
   expandedClient = '';
   clientSearch.value = '';
   clientCount.textContent = '';
@@ -35,8 +169,9 @@ function resetClientDirectory() {
 }
 
 function renderClientResults() {
-  const query = placeKey(clientSearch.value);
-  const matches = clients.filter(client => placeKey(client.label + ' ' + client.town).includes(query));
+  const query = clientNameKey(clientSearch.value, false);
+  const matches = clients.filter(client => client.aliases.some(({ label, town }) =>
+    clientNameKey(label + ' ' + (town || client.town), false).includes(query)));
   const historyOpen = clientResults.querySelector('.client-entry[open] .client-history')?.open;
   clientCount.textContent = query ? matches.length + ' de ' + clients.length + ' clientes'
     : clients.length + (clients.length === 1 ? ' cliente' : ' clientes');
