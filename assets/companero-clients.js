@@ -3,10 +3,16 @@ const clientResults = $('clientResults');
 const clientCount = $('clientCount');
 const clientArchiveToggle = $('clientArchiveToggle');
 const clientEditor = $('clientEditor');
+const clientMerger = $('clientMerger');
+const clientMergeSearch = $('clientMergeSearch');
+const clientMergeTarget = $('clientMergeTarget');
+const clientMergeName = $('clientMergeName');
+const clientMergeStatus = $('clientMergeStatus');
+const clientMergeConfirm = $('clientMergeConfirm');
 const clientDate = new Intl.DateTimeFormat('es-ES', { dateStyle: 'medium' });
 let clients = [], expandedClient = '';
 let directoryData = null, directorySnapshot = null;
-let showArchivedClients = false, editingClientKey = '';
+let showArchivedClients = false, editingClientKey = '', mergingClientKey = '';
 
 const clientNameKey = (value, keepEnye = true) => placeKey(value, keepEnye).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const isClientLetter = letter => Boolean(letter && /^\p{L}$/u.test(letter));
@@ -165,6 +171,7 @@ function buildClientDirectory(data) {
     aliases.set(clientSignature(primary.label, primary.town), { label: primary.label, town: primary.town });
     return {
       ...primary,
+      variantKeys: group.map(variant => variant.key),
       sourceIds: [...new Set(group.flatMap(variant => [...variant.sources.keys()]))],
       aliases: [...aliases.values()],
       collections: group.flatMap(variant => variant.collections),
@@ -194,19 +201,25 @@ function resetClientDirectory() {
   expandedClient = '';
   showArchivedClients = false;
   editingClientKey = '';
+  mergingClientKey = '';
   clientArchiveToggle.setAttribute('aria-pressed', 'false');
   if (clientEditor.open) clientEditor.close();
+  if (clientMerger.open) clientMerger.close();
   clientManageMessage('');
   clientSearch.value = '';
   clientCount.textContent = '';
   clientResults.replaceChildren();
 }
 
+function clientMatchesSearch(client, query) {
+  return client.aliases.some(({ label, town }) =>
+    clientNameKey(label + ' ' + (town || client.town), false).includes(query));
+}
+
 function renderClientResults() {
   const query = clientNameKey(clientSearch.value, false);
   const visible = clients.filter(client => client.archived === showArchivedClients);
-  const matches = visible.filter(client => client.aliases.some(({ label, town }) =>
-    clientNameKey(label + ' ' + (town || client.town), false).includes(query)));
+  const matches = visible.filter(client => clientMatchesSearch(client, query));
   const historyOpen = clientResults.querySelector('.client-entry[open] .client-history')?.open;
   clientCount.textContent = query ? matches.length + ' de ' + visible.length + ' clientes'
     : visible.length + (visible.length === 1 ? ' cliente' : ' clientes');
@@ -223,6 +236,7 @@ function renderClientResults() {
     entry.addEventListener('click', event => {
       const action = event.target.closest('button[data-client-action]')?.dataset.clientAction;
       if (action === 'edit') openClientEditor(client);
+      if (action === 'merge') openClientMerger(client);
       if (action === 'archive') archiveClient(client);
       if (action === 'restore') restoreClient(client);
     });
@@ -269,7 +283,7 @@ function clientDetailHTML(client) {
   return `<div class="client-content">
     <div class="client-actions no-print">
       ${client.archived ? '<button type="button" class="secondary" data-client-action="restore">Restaurar</button>'
-        : '<button type="button" class="secondary" data-client-action="edit">Editar</button><button type="button" class="danger" data-client-action="archive">Eliminar</button>'}
+        : '<button type="button" class="secondary" data-client-action="edit">Editar</button><button type="button" class="secondary" data-client-action="merge">Fusionar clientes</button><button type="button" class="danger" data-client-action="archive">Eliminar</button>'}
     </div>
     <dl class="stats">${stats.map(([label, value]) => `<div class="stat"><dt>${label}</dt><dd><strong>${esc(value)}</strong></dd></div>`).join('')}</dl>
     ${paid.length ? `<p class="hint">Media de ${paid.length} ${paid.length === 1 ? 'recogida con pago' : 'recogidas con pago'} · Efectivo ${money(payments.cash)} · Productos ${money(payments.products)} · Vales ${money(payments.vouchers * 5)}</p>` : '<p class="hint">Aún no hay pagos registrados.</p>'}
@@ -303,6 +317,21 @@ function saveClientOverrides(sourceClients, label, town, archived, manual) {
   return persist();
 }
 
+function saveClientIdentity(client, target, label, town, dialog) {
+  expandedClient = clientSignature(label, town);
+  if (!saveClientOverrides(target ? [client, target] : [client], label, town, false, true)) {
+    expandedClient = client.key;
+    return;
+  }
+  if (!clientResults.querySelector('details[open]')) {
+    clientSearch.value = '';
+    renderClientResults();
+  }
+  dialog.close();
+  clientManageMessage(target ? 'Fichas unidas.' : 'Cliente actualizado.');
+  clientResults.querySelector('details[open] > summary')?.focus();
+}
+
 function saveClientEdit(event) {
   event.preventDefault();
   const current = getClientDirectory();
@@ -324,18 +353,90 @@ function saveClientEdit(event) {
   const targetKey = clientSignature(label, town);
   const target = current.find(item => item !== client && !item.archived && item.key === targetKey);
   if (target && !confirm(`Ya existe «${target.label}» ${target.town ? 'en ' + target.town : 'sin población'}. ¿Unir las dos fichas y sus historiales?`)) return;
-  expandedClient = targetKey;
-  if (!saveClientOverrides(target ? [client, target] : [client], label, town, false, true)) {
-    expandedClient = client.key;
-    return;
-  }
-  if (!clientResults.querySelector('details[open]')) {
-    clientSearch.value = '';
-    renderClientResults();
-  }
-  clientEditor.close();
-  clientManageMessage(target ? 'Fichas unidas.' : 'Cliente actualizado.');
-  clientResults.querySelector('details[open] > summary')?.focus();
+  saveClientIdentity(client, target, label, town, clientEditor);
+}
+
+function clientMergeCandidates(directory, source) {
+  if (!source) return [];
+  const towns = groupRows(directory, item => item.townKey);
+  return directory.filter(item => item !== source && (
+    !source.townKey || !item.townKey || source.townKey === item.townKey
+    || closeClientTowns(source.townKey, item.townKey, towns)
+  ));
+}
+
+function clientMergeChoice() {
+  const directory = getClientDirectory().filter(item => !item.archived);
+  const source = directory.find(item => item.key === mergingClientKey);
+  const candidates = clientMergeCandidates(directory, source);
+  const target = candidates.find(item => item.key === clientMergeTarget.value);
+  const preferred = clientMergeName.value === 'target' ? target : source;
+  const label = preferred?.label || '';
+  const town = preferred?.town || source?.town || target?.town || '';
+  const key = clientSignature(label, town);
+  const conflict = directory.some(item => item !== source && item !== target && item.variantKeys.includes(key));
+  return { source, candidates, target, label, town, conflict };
+}
+
+const clientMergeLabel = client => `${client.label} · ${client.town || 'Sin población'}`;
+
+function openClientMerger(client) {
+  mergingClientKey = client.key;
+  clientManageMessage('');
+  $('clientMergeSource').textContent = clientMergeLabel(client);
+  clientMergeSearch.value = '';
+  clientMergeTarget.replaceChildren();
+  renderClientMergeTargets();
+  clientMerger.showModal();
+  (clientMergeTarget.disabled ? clientMergeSearch : clientMergeTarget).focus();
+}
+
+function renderClientMergeTargets() {
+  const { source, candidates } = clientMergeChoice();
+  const query = clientNameKey(clientMergeSearch.value, false);
+  const shortName = item => clientNameKey(item.label, false).replace(/^(?:bar|cafeteria|cafe|restaurante|meson) /u, '');
+  const name = source ? shortName(source) : '';
+  const matches = candidates.filter(item => clientMatchesSearch(item, query))
+    .sort((a, b) => Number(shortName(b) === name) - Number(shortName(a) === name));
+  const previous = clientMergeTarget.value;
+  const preferred = clientMergeName.value;
+  clientMergeTarget.replaceChildren(
+    new Option('Selecciona otra ficha', ''),
+    ...matches.map(item => new Option(clientMergeLabel(item), item.key)),
+  );
+  clientMergeTarget.disabled = matches.length === 0;
+  if (matches.some(item => item.key === previous)) clientMergeTarget.value = previous;
+  renderClientMergeNames(clientMergeTarget.value === previous ? preferred : 'source');
+  if (!source) clientMergeStatus.textContent = 'La ficha ha cambiado. Cierra la ventana y vuelve a abrirla.';
+  else if (!candidates.length) clientMergeStatus.textContent = 'No hay otra ficha de la misma población o sin población.';
+  else if (!matches.length) clientMergeStatus.textContent = 'No hay fichas que coincidan con la búsqueda.';
+}
+
+function renderClientMergeNames(preferred = 'source') {
+  const { source, target } = clientMergeChoice();
+  const ready = Boolean(source && target);
+  clientMergeName.replaceChildren(...(ready
+    ? [new Option(clientMergeLabel(source), 'source'), new Option(clientMergeLabel(target), 'target')]
+    : []));
+  clientMergeName.disabled = !ready;
+  if (ready) clientMergeName.value = preferred || 'source';
+  updateClientMergePreview();
+}
+
+function updateClientMergePreview() {
+  const { source, target, label, town, conflict } = clientMergeChoice();
+  clientMergeConfirm.disabled = !source || !target || conflict;
+  clientMergeStatus.textContent = !source || !target ? '' : conflict
+    ? 'Ese nombre y población ya pertenecen a otra ficha. Elige el otro nombre para continuar.'
+    : `Quedará «${label}» ${town ? 'en ' + town : 'sin población'}. Reunirá las recogidas y los avisos de ambas fichas.`;
+}
+
+function saveClientMerge(event) {
+  event.preventDefault();
+  if (!clientMerger.open) return;
+  const { source, target, label, town, conflict } = clientMergeChoice();
+  if (source && target && !conflict) saveClientIdentity(source, target, label, town, clientMerger);
+  else renderClientMergeTargets();
 }
 
 function archiveClient(client) {
@@ -364,3 +465,9 @@ clientArchiveToggle.addEventListener('click', () => {
 $('clientEditForm').addEventListener('submit', saveClientEdit);
 $('clientEditCancel').addEventListener('click', () => clientEditor.close());
 clientEditor.addEventListener('close', () => { if (!clientEditor.open) editingClientKey = ''; });
+clientMergeSearch.addEventListener('input', renderClientMergeTargets);
+clientMergeTarget.addEventListener('change', () => renderClientMergeNames());
+clientMergeName.addEventListener('change', updateClientMergePreview);
+$('clientMergeForm').addEventListener('submit', saveClientMerge);
+$('clientMergeCancel').addEventListener('click', () => clientMerger.close());
+clientMerger.addEventListener('close', () => { if (!clientMerger.open) mergingClientKey = ''; });
