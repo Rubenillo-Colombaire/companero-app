@@ -121,12 +121,12 @@
 <div class="card no-print"><h2>🧾 Cierre de jornada</h2><div class="grid"><div><label for="closeDate">Fecha de jornada</label><input id="closeDate" type="date" onchange="loadClosure()"></div><div><label for="arrival">Hora de llegada</label><input id="arrival" type="time"></div><div><label for="km">Kilómetros</label><input id="km" type="number" min="0" step="1"></div><div><label for="opening">Dinero al salir (€)</label><input id="opening" type="number" step=".01"></div><div><label for="gross">Peso bruto (kg)</label><input id="gross" type="number" step=".01"></div><div><label for="tare">Descuento tara (kg)</label><input id="tare" type="number" step=".01"></div><div><label for="given">Se le entregan (€)</label><input id="given" type="number" step=".01"></div></div>
 <p class="hint">El efectivo inicial se propone desde el último cierre anterior; revísalo. Los pesos y el efectivo se pueden corregir antes de imprimir.</p>
 <h2>➕ Otro gasto de la jornada</h2><div class="grid"><div><label for="expenseName">Concepto (ITV, gasoil...)</label><input id="expenseName"></div><div><label for="expenseAmount">Importe (€)</label><input id="expenseAmount" type="number" min="0" step=".01"></div></div><button class="secondary" onclick="addExpense()">Añadir gasto</button><div id="expenseList"></div>
-<div class="actions" style="margin-top:15px"><button onclick="saveClosure()">💾 Guardar cierre</button><button class="secondary" onclick="preparePrint()">🖨️ Ver hoja e imprimir</button></div><p class="hint" id="closeMessage"></p></div>
+<div class="actions" style="margin-top:15px"><button onclick="saveClosure()">💾 Guardar cierre</button><button class="secondary" onclick="preparePrint()">🖨️ Ver hoja e imprimir</button></div><p class="hint" id="closeMessage" role="status"></p></div>
 <div class="card no-print hidden" id="previewCard">
   <h2>Hoja CENRESA</h2>
   <div class="actions">
     <button onclick="printPrepared()">Imprimir</button>
-    <a class="button secondary hidden" id="openPdf" target="_blank" rel="noopener">Abrir PDF</a>
+    <a class="button secondary hidden" id="downloadClosurePdf">Descargar PDF</a>
     <button class="secondary hidden" id="sharePdf" onclick="sharePrepared()">Compartir PDF</button>
   </div>
   <p class="hint" id="pdfHelp" role="status"></p>
@@ -137,7 +137,7 @@
 </section>
 </div><div id="printArea"></div>
 <script src="assets/companero-voice.js"></script>
-<script src="assets/companero-print.js"></script>
+<script src="assets/companero-print.js?v=cierre2"></script>
 <script src="assets/jspdf.umd.min.js"></script>
 <script>
 const emptyDatabase = () => ({
@@ -278,9 +278,9 @@ function saveSettings(){db.settings={plate:val('plate').trim(),driver:val('drive
 function loadSettings(){['plate','driver','route'].forEach(k=>$(k).value=db.settings[k]||'')}
 let closureIdentity=null, closureDirty=false;
 function loadClosure(){clearClosurePreview();closureDirty=false;$('closeMessage').textContent='';let date=val('closeDate'),c=db.closures.find(x=>x.date===date);closureIdentity=c||null;$('arrival').value=c?.arrival||new Date().toTimeString().slice(0,5);$('km').value=c?.km??'';$('opening').value=c?.opening??previousClosing(date);$('gross').value=c?.gross??'';$('tare').value=c?.tare??'';$('given').value=c?.given??'';closeRender()}
-function addExpense(){if(!val('closeDate')){alert('Selecciona la fecha del gasto.');return}let name=val('expenseName').trim(),amount=Number(val('expenseAmount'));if(!name||!Number.isFinite(amount)||amount<=0){alert('Indica un concepto y un importe positivo.');return}db.expenses.push({id:crypto.randomUUID?.()||String(Date.now()+Math.random()),date:val('closeDate'),name,amount});if(persist()){$('expenseName').value='';$('expenseAmount').value='';clearClosurePreview();closeRender()}}
-function removeExpense(id){if(!confirm('¿Eliminar este gasto?'))return;db.expenses=db.expenses.filter(e=>e.id!==id);if(persist()){clearClosurePreview();closeRender()}}
-function closureData(){let date=val('closeDate'),rows=finalizedFor(date),expenses=db.expenses.filter(e=>e.date===date),kg=rows.reduce((a,x)=>a+Number(x.kg||0),0),cash=rows.reduce((a,x)=>a+Number(x.cash||0),0),mesh=rows.reduce((a,x)=>a+Number(x.mesh||0),0),inox=rows.reduce((a,x)=>a+Number(x.inox||0),0),other=expenses.reduce((a,x)=>a+Number(x.amount||0),0),opening=n('opening'),given=n('given'),gross=n('gross'),tare=n('tare'),spent=cash+other,remaining=opening-spent;return {date,arrival:val('arrival'),km:val('km'),opening,gross,tare,given,kg,cash,mesh,inox,other,expenses,services:rows.length,net:gross-tare,spent,remaining,sale:remaining+given,plate:closureIdentity?.plate??db.settings.plate,driver:closureIdentity?.driver??db.settings.driver,route:closureIdentity?.route??db.settings.route}}
+function addExpense(){if(!val('closeDate')){alert('Selecciona la fecha del gasto.');return}let name=val('expenseName').trim(),amount=Number(val('expenseAmount'));if(!name||!Number.isFinite(amount)||amount<=0){alert('Indica un concepto y un importe positivo.');return}db.expenses.push({id:crypto.randomUUID?.()||String(Date.now()+Math.random()),date:val('closeDate'),name,amount});if(persist()){closureDirty=true;$('expenseName').value='';$('expenseAmount').value='';clearClosurePreview();closeRender()}}
+function removeExpense(id){if(!confirm('¿Eliminar este gasto?'))return;db.expenses=db.expenses.filter(e=>e.id!==id);if(persist()){closureDirty=true;clearClosurePreview();closeRender()}}
+function closureData(){let date=val('closeDate'),rows=finalizedFor(date),expenses=db.expenses.filter(e=>e.date===date),kg=rows.reduce((a,x)=>a+Number(x.kg||0),0),cash=rows.reduce((a,x)=>a+Number(x.cash||0),0),mesh=rows.reduce((a,x)=>a+Number(x.mesh||0),0),inox=rows.reduce((a,x)=>a+Number(x.inox||0),0),other=expenses.reduce((a,x)=>a+Number(x.amount||0),0),opening=n('opening'),given=n('given'),gross=n('gross'),tare=n('tare'),spent=cash+other,remaining=opening-spent;return {date,arrival:val('arrival'),km:val('km'),opening,gross,tare,given,kg,cash,mesh,inox,other,expenses,services:rows.length,net:gross-tare,spent,remaining,sale:remaining+given,plate:closureIdentity?.plate||val('plate').trim(),driver:closureIdentity?.driver||val('driver').trim(),route:closureIdentity?.route||val('route').trim()}}
 function closeRender(){if(!$('closeDate').value)return;let c=closureData();$('expenseList').innerHTML=c.expenses.map(e=>`<div class="row">${esc(e.name)} · ${money(e.amount)} <button class="danger" onclick="removeExpense('${e.id}')">Eliminar</button></div>`).join('')||'<p class="hint">Sin otros gastos.</p>';$('closeSummary').innerHTML=`<div class="stats"><div class="stat">Servicios finalizados<strong>${c.services}</strong></div><div class="stat">Aceite albaranes<strong>${num(c.kg)} kg</strong></div><div class="stat">Gastado aceite<strong>${money(c.cash)}</strong></div><div class="stat">Otros gastos<strong>${money(c.other)}</strong></div><div class="stat">Total gastado<strong>${money(c.spent)}</strong></div><div class="stat">Le queda<strong>${money(c.remaining)}</strong></div><div class="stat">Sale con<strong>${money(c.sale)}</strong></div><div class="stat">Filtros malla / inox<strong>${c.mesh} / ${c.inox}</strong></div></div><p class="hint">Kilos netos: ${val('gross')!==''&&val('tare')!==''?num(c.net)+' kg':'pendientes de las dos pesadas'}. Avisos pendientes: ${db.alerts.filter(a=>!a.done).length} (no incluidos).</p>`;$('closureList').innerHTML=[...db.closures].sort((a,b)=>b.date.localeCompare(a.date)).map(x=>`<div class="row"><b>${esc(x.date)} · ${x.services} servicios · ${num(x.kg)} kg</b><span>Sale con ${money(x.sale)} · ${x.mesh+x.inox} filtros</span><div><button class="secondary" onclick="$('closeDate').value='${x.date}';loadClosure()">Abrir</button> <button class="danger" onclick="removeClosure('${x.date}')">Eliminar</button></div></div>`).join('')||'<p class="hint">Todavía no hay cierres guardados.</p>'}
 function removeClosure(date){
  const item=db.closures.find(x=>x.date===date);
@@ -295,7 +295,36 @@ function removeClosure(date){
 ['arrival','km','opening','gross','tare','given'].forEach(id=>$(id).addEventListener('input',()=>{
  closureDirty=true;closeRender();clearClosurePreview();
 }));
-function saveClosure(){let c=closureData();if(!c.date||!c.arrival||!c.plate||!c.driver||!c.route||val('gross')===''||val('tare')===''||val('opening')===''||val('given')===''){alert('Completa matrícula, chófer, ruta, hora, las dos pesadas, dinero inicial y dinero entregado. Si no se entrega dinero, escribe 0.');return false}if(c.gross<c.tare||c.gross<0||c.tare<0||c.opening<0||c.given<0){alert('Revisa las cantidades: el peso bruto no puede ser inferior a la tara y los importes no pueden ser negativos.');return false}db.closures=db.closures.filter(x=>x.date!==c.date);db.closures.push({...c,expenses:c.expenses.map(x=>({...x}))});if(!persist())return false;$('closeMessage').textContent='Cierre guardado en este dispositivo. Ya puedes imprimir la hoja.';closeRender();return true}
+for (const id of ['plate', 'driver', 'route']) {
+  $(id).addEventListener('input', () => {
+    if (!closureIdentity?.[id]) {
+      closureDirty = true;
+      clearClosurePreview();
+    }
+  });
+}
+
+function saveClosure() {
+  const closure = closureData();
+  const requiredAmounts = ['gross', 'tare', 'opening', 'given'];
+  if (!closure.date || !closure.arrival || !closure.plate || !closure.driver || !closure.route
+      || requiredAmounts.some(field => val(field) === '')) {
+    alert('Completa matrícula, chófer, ruta, hora, las dos pesadas, dinero inicial y dinero entregado. Si no se entrega dinero, escribe 0.');
+    return false;
+  }
+  if (closure.gross < closure.tare || requiredAmounts.some(field => !Number.isFinite(closure[field]) || closure[field] < 0)) {
+    alert('Revisa las cantidades. El peso bruto debe ser igual o superior a la tara y los importes deben ser positivos o cero.');
+    return false;
+  }
+  const saved = { ...closure, expenses: closure.expenses.map(expense => ({ ...expense })) };
+  db.closures = [...db.closures.filter(item => item.date !== saved.date), saved];
+  if (!persist()) return false;
+  closureIdentity = saved;
+  closureDirty = false;
+  $('closeMessage').textContent = 'Cierre guardado en este dispositivo. La hoja está lista para imprimir.';
+  showClosurePreview(saved);
+  return true;
+}
 let appDay = iso();
 function updateWorkday() {
   const today = iso();

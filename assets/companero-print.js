@@ -1,12 +1,15 @@
 let preparedClosure = null;
 let closurePdfUrl = '';
+let closurePrintTimeout;
 
 function clearClosurePreview() {
+  clearTimeout(closurePrintTimeout);
+  document.body.classList.remove('print-closure');
   $('previewCard').classList.add('hidden');
   $('previewSheet').replaceChildren();
   $('printArea').replaceChildren();
-  $('openPdf').removeAttribute('href');
-  $('openPdf').classList.add('hidden');
+  $('downloadClosurePdf').removeAttribute('href');
+  $('downloadClosurePdf').classList.add('hidden');
   $('sharePdf').classList.add('hidden');
   $('pdfHelp').textContent = '';
   if (closurePdfUrl) URL.revokeObjectURL(closurePdfUrl);
@@ -44,7 +47,7 @@ function closureSheet(c) {
       ['Dietas', ''], ['Total gastado', money(c.spent)], ['Le queda', c.remaining === null ? '' : money(c.remaining)],
       ['Se le entregan', c.given === null ? '' : money(c.given)], ['Sale con', c.sale === null ? '' : money(c.sale)],
     ],
-    breakdown: [['Aceite', money(c.cash)], ...c.expenses.map(e => [e.name, money(e.amount)]), ['Total', money(c.spent)]],
+    breakdown: [['Aceite', money(c.cash)], ...(c.expenses || []).map(e => [e.name, money(e.amount)]), ['Total', money(c.spent)]],
     filters: ['TOTAL PESO BIDONES Y PALETS VACÍOS', 'TOTAL FILTROS TRAÍDOS DE LA RUTA'],
     sign: ['FIRMA CHÓFER', 'FIRMA ENCARGADO QUE RECIBE'],
   };
@@ -165,6 +168,10 @@ function preparePrint() {
     closeDate.focus();
     return;
   }
+  if (closureIdentity?.date === closeDate.value && !closureDirty) {
+    showClosurePreview(closureIdentity);
+    return;
+  }
   const closure = closureData();
   for (const field of ['opening', 'given', 'gross', 'tare']) {
     if (val(field) === '') closure[field] = null;
@@ -176,45 +183,88 @@ function preparePrint() {
     $('closeMessage').textContent = 'El peso bruto debe ser igual o superior a la tara.';
     return;
   }
+  showClosurePreview(closure);
+  $('closeMessage').textContent = 'Vista previa lista. Pulsa «Guardar cierre» si quieres conservar esta jornada.';
+}
+
+function prefersPdfPrint() {
+  return navigator.standalone === true || /iPhone|iPad|iPod/.test(navigator.userAgent)
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
+function canShareClosurePdf() {
+  return preparedClosure && typeof navigator.share === 'function'
+    && navigator.canShare?.({ files: [preparedClosure] });
+}
+
+function showClosurePreview(closure) {
   clearClosurePreview();
   const sheet = closureSheet(closure);
   const markup = sheetHTML(sheet);
   $('printArea').innerHTML = markup;
   $('previewSheet').innerHTML = markup;
   $('previewCard').classList.remove('hidden');
-  $('closeMessage').textContent = 'Vista previa lista. Pulsa «Guardar cierre» si quieres conservar esta jornada.';
   try {
     const pdf = makeClosurePdf(sheet);
     const filename = 'Cierre-CENRESA-' + closure.date + '.pdf';
     preparedClosure = new File([pdf], filename, { type: 'application/pdf' });
     closurePdfUrl = URL.createObjectURL(preparedClosure);
-    $('openPdf').href = closurePdfUrl;
-    $('openPdf').classList.remove('hidden');
-    if (navigator.canShare?.({ files: [preparedClosure] })) $('sharePdf').classList.remove('hidden');
-    $('pdfHelp').textContent = 'En iPhone, puedes abrir el PDF y elegir Compartir → Imprimir.';
+    $('downloadClosurePdf').href = closurePdfUrl;
+    $('downloadClosurePdf').download = filename;
+    $('downloadClosurePdf').classList.remove('hidden');
   } catch {
-    $('pdfHelp').textContent = 'Puedes usar «Imprimir» y guardar el PDF desde el menú de impresión.';
+    $('pdfHelp').textContent = 'El PDF no se pudo preparar. Puedes intentar imprimir la vista previa.';
+  }
+  if (closurePdfUrl) {
+    const canShare = canShareClosurePdf();
+    $('sharePdf').classList.toggle('hidden', prefersPdfPrint() || !canShare);
+    $('pdfHelp').textContent = prefersPdfPrint() && canShare
+      ? 'Pulsa «Imprimir» y elige «Imprimir» en el menú de Compartir.'
+      : 'Puedes imprimir la hoja o descargarla en PDF.';
   }
   $('previewCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 function printPrepared() {
   if (!$('printArea').firstElementChild) return;
-  document.body.classList.add('print-closure');
-  try { window.print(); }
-  catch {
-    document.body.classList.remove('print-closure');
-    $('pdfHelp').textContent = 'El navegador no ha abierto la impresión. Abre el PDF y elige Compartir → Imprimir.';
+  if (prefersPdfPrint() && closurePdfUrl) {
+    if (canShareClosurePdf()) sharePrepared();
+    else {
+      $('downloadClosurePdf').click();
+      $('pdfHelp').textContent = 'Abre el PDF descargado y elige Compartir → Imprimir.';
+    }
+    return;
   }
+  clearTimeout(closurePrintTimeout);
+  document.body.classList.add('print-closure');
+  closurePrintTimeout = setTimeout(showClosurePrintFallback, 2000);
+  try { window.print(); }
+  catch { showClosurePrintFallback(); }
 }
 
-addEventListener('afterprint', () => document.body.classList.remove('print-closure'));
+function showClosurePrintFallback() {
+  clearTimeout(closurePrintTimeout);
+  document.body.classList.remove('print-closure');
+  $('pdfHelp').textContent = closurePdfUrl
+    ? 'No se abrió el menú de impresión. Descarga el PDF para imprimirlo.'
+    : 'No se abrió el menú de impresión. Abre Compañero en Safari o Edge y vuelve a pulsar «Imprimir».';
+}
+
+addEventListener('beforeprint', () => clearTimeout(closurePrintTimeout));
+addEventListener('afterprint', () => {
+  clearTimeout(closurePrintTimeout);
+  document.body.classList.remove('print-closure');
+});
 
 async function sharePrepared() {
-  if (!preparedClosure) return;
+  if (!canShareClosurePdf()) return;
+  const pdf = preparedClosure;
+  $('pdfHelp').textContent = 'En el menú de Compartir, elige «Imprimir».';
   try {
-    await navigator.share({ files: [preparedClosure], title: 'Cierre CENRESA' });
+    await navigator.share({ files: [pdf], title: 'Cierre CENRESA' });
   } catch (error) {
-    if (error.name !== 'AbortError') $('pdfHelp').textContent = 'Abre el PDF y usa Compartir desde el visor del iPhone.';
+    if (preparedClosure === pdf && error.name !== 'AbortError') {
+      $('pdfHelp').textContent = 'No se abrió el menú de Compartir. Usa «Descargar PDF» y abre el archivo para imprimirlo.';
+    }
   }
 }
