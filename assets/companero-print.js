@@ -8,8 +8,8 @@ function clearClosurePreview() {
   $('previewCard').classList.add('hidden');
   $('previewSheet').replaceChildren();
   $('printArea').replaceChildren();
-  $('downloadClosurePdf').removeAttribute('href');
-  $('downloadClosurePdf').classList.add('hidden');
+  $('openPdf').removeAttribute('href');
+  $('openPdf').classList.add('hidden');
   $('sharePdf').classList.add('hidden');
   $('pdfHelp').textContent = '';
   if (closurePdfUrl) URL.revokeObjectURL(closurePdfUrl);
@@ -209,9 +209,12 @@ function showClosurePreview(closure) {
     const filename = 'Cierre-CENRESA-' + closure.date + '.pdf';
     preparedClosure = new File([pdf], filename, { type: 'application/pdf' });
     closurePdfUrl = URL.createObjectURL(preparedClosure);
-    $('downloadClosurePdf').href = closurePdfUrl;
-    $('downloadClosurePdf').download = filename;
-    $('downloadClosurePdf').classList.remove('hidden');
+    const download = $('openPdf');
+    download.href = closurePdfUrl;
+    download.download = filename;
+    download.textContent = 'Descargar PDF';
+    download.removeAttribute('target');
+    download.classList.remove('hidden');
   } catch {
     $('pdfHelp').textContent = 'El PDF no se pudo preparar. Puedes intentar imprimir la vista previa.';
   }
@@ -230,7 +233,7 @@ function printPrepared() {
   if (prefersPdfPrint() && closurePdfUrl) {
     if (canShareClosurePdf()) sharePrepared();
     else {
-      $('downloadClosurePdf').click();
+      $('openPdf').click();
       $('pdfHelp').textContent = 'Abre el PDF descargado y elige Compartir → Imprimir.';
     }
     return;
